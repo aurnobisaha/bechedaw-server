@@ -24,8 +24,10 @@ async function startServer() {
     console.log("MongoDB Connected Successfully!");
 
     const database = client.db("bechedaw");
-    const listingsCollection = database.collection("listings");
 
+    const listingsCollection = database.collection("listings");
+    const reviewsCollection = database.collection("reviews");
+    
     // Home Route
     app.get("/", (req, res) => {
       res.send("Bechedaw Server is Running!");
@@ -47,6 +49,47 @@ async function startServer() {
 
         res.status(500).json({
           message: "Failed to fetch listings",
+        });
+      }
+    });
+
+    // Get Testimonials
+    app.get("/api/testimonials", async (req, res) => {
+      try {
+        const testimonials = await reviewsCollection
+          .aggregate([
+            {
+              $lookup: {
+                from: "users",
+                localField: "reviewerId",
+                foreignField: "_id",
+                as: "reviewer",
+              },
+            },
+            {
+              $unwind: {
+                path: "$reviewer",
+                preserveNullAndEmptyArrays: true,
+              },
+            },
+            {
+              $project: {
+                reviewerName: {
+                  $ifNull: ["$reviewer.name", "Community Member"],
+                },
+                comment: 1,
+                rating: 1,
+              },
+            },
+          ])
+          .toArray();
+
+        res.status(200).json(testimonials);
+      } catch (error) {
+        console.error("Failed to fetch testimonials:", error);
+
+        res.status(500).json({
+          message: "Failed to fetch testimonials",
         });
       }
     });
