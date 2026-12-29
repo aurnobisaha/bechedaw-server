@@ -33,10 +33,10 @@ async function startServer() {
       res.send("Bechedaw Server is Running!");
     });
 
-    // Get Approved Listings with Search
+    // Get Approved Listings with Search and Filters
     app.get("/api/listings", async (req, res) => {
       try {
-        const { search, featured } = req.query;
+        const { search, featured, category, condition } = req.query;
 
         const query = {
           status: "approved",
@@ -56,6 +56,14 @@ async function startServer() {
             { title: searchRegex },
             { description: searchRegex },
           ];
+        }
+
+        if (category && typeof category === "string") {
+          query.category = category;
+        }
+
+        if (condition && typeof condition === "string") {
+          query.condition = condition;
         }
 
         const listings = await listingsCollection
@@ -124,3 +132,4 @@ async function startServer() {
 }
 
 startServer();
+
