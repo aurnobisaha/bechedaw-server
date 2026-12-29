@@ -33,18 +33,21 @@ async function startServer() {
       res.send("Bechedaw Server is Running!");
     });
 
-    // Get Approved Listings with Search and Filters
+    // Get Approved Listings with Search, Filters, Sorting and Pagination
     app.get("/api/listings", async (req, res) => {
       try {
-       const {
-  search,
-  featured,
-  category,
-  condition,
-  minPrice,
-  maxPrice,
-  sort,
-} = req.query;
+        const {
+          search,
+          featured,
+          category,
+          condition,
+          minPrice,
+          maxPrice,
+          sort,
+          page = "1",
+          limit = "6",
+        } = req.query;
+
         const query = {
           status: "approved",
         };
@@ -96,22 +99,35 @@ async function startServer() {
           query.price = priceFilter;
         }
 
-        let sortOption = {};
+        // Sorting
+        const sortOptions = {
+          "price-asc": { price: 1 },
+          "price-desc": { price: -1 },
+          newest: { _id: -1 },
+        };
 
-if (sort === "price-low") {
-  sortOption = { price: 1 };
-} else if (sort === "price-high") {
-  sortOption = { price: -1 };
-} else if (sort === "newest") {
-  sortOption = { createdAt: -1 };
-}
+        const sortQuery = sortOptions[sort] || {};
 
-const listings = await listingsCollection
-  .find(query)
-  .sort(sortOption)
-  .toArray();
+        // Pagination
+        const currentPage = Math.max(1, Number(page) || 1);
+        const itemsPerPage = Math.max(1, Number(limit) || 6);
 
-        res.status(200).json(listings);
+        const totalListings =
+          await listingsCollection.countDocuments(query);
+
+        const listings = await listingsCollection
+          .find(query)
+          .sort(sortQuery)
+          .skip((currentPage - 1) * itemsPerPage)
+          .limit(itemsPerPage)
+          .toArray();
+
+        res.status(200).json({
+          listings,
+          currentPage,
+          totalPages: Math.ceil(totalListings / itemsPerPage),
+          totalListings,
+        });
       } catch (error) {
         console.error("Failed to fetch listings:", error);
 
@@ -173,5 +189,3 @@ const listings = await listingsCollection
 }
 
 startServer();
-
-
