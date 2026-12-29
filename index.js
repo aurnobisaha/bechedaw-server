@@ -36,7 +36,14 @@ async function startServer() {
     // Get Approved Listings with Search and Filters
     app.get("/api/listings", async (req, res) => {
       try {
-        const { search, featured, category, condition } = req.query;
+        const {
+          search,
+          featured,
+          category,
+          condition,
+          minPrice,
+          maxPrice,
+        } = req.query;
 
         const query = {
           status: "approved",
@@ -64,6 +71,29 @@ async function startServer() {
 
         if (condition && typeof condition === "string") {
           query.condition = condition;
+        }
+
+        // Price Range Filter
+        const priceFilter = {};
+
+        if (
+          minPrice &&
+          typeof minPrice === "string" &&
+          !isNaN(Number(minPrice))
+        ) {
+          priceFilter.$gte = Number(minPrice);
+        }
+
+        if (
+          maxPrice &&
+          typeof maxPrice === "string" &&
+          !isNaN(Number(maxPrice))
+        ) {
+          priceFilter.$lte = Number(maxPrice);
+        }
+
+        if (Object.keys(priceFilter).length > 0) {
+          query.price = priceFilter;
         }
 
         const listings = await listingsCollection
@@ -132,4 +162,5 @@ async function startServer() {
 }
 
 startServer();
+
 
