@@ -36,15 +36,15 @@ async function startServer() {
     // Get Approved Listings with Search and Filters
     app.get("/api/listings", async (req, res) => {
       try {
-        const {
-          search,
-          featured,
-          category,
-          condition,
-          minPrice,
-          maxPrice,
-        } = req.query;
-
+       const {
+  search,
+  featured,
+  category,
+  condition,
+  minPrice,
+  maxPrice,
+  sort,
+} = req.query;
         const query = {
           status: "approved",
         };
@@ -96,9 +96,20 @@ async function startServer() {
           query.price = priceFilter;
         }
 
-        const listings = await listingsCollection
-          .find(query)
-          .toArray();
+        let sortOption = {};
+
+if (sort === "price-low") {
+  sortOption = { price: 1 };
+} else if (sort === "price-high") {
+  sortOption = { price: -1 };
+} else if (sort === "newest") {
+  sortOption = { createdAt: -1 };
+}
+
+const listings = await listingsCollection
+  .find(query)
+  .sort(sortOption)
+  .toArray();
 
         res.status(200).json(listings);
       } catch (error) {
