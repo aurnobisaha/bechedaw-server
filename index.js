@@ -27,20 +27,39 @@ async function startServer() {
 
     const listingsCollection = database.collection("listings");
     const reviewsCollection = database.collection("reviews");
-    
+
     // Home Route
     app.get("/", (req, res) => {
       res.send("Bechedaw Server is Running!");
     });
 
-    // Get Featured Approved Listings
+    // Get Approved Listings with Search
     app.get("/api/listings", async (req, res) => {
       try {
+        const { search, featured } = req.query;
+
+        const query = {
+          status: "approved",
+        };
+
+        if (featured === "true") {
+          query.isFeatured = true;
+        }
+
+        if (search && typeof search === "string") {
+          const searchRegex = new RegExp(
+            search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+            "i"
+          );
+
+          query.$or = [
+            { title: searchRegex },
+            { description: searchRegex },
+          ];
+        }
+
         const listings = await listingsCollection
-          .find({
-            status: "approved",
-            isFeatured: true,
-          })
+          .find(query)
           .toArray();
 
         res.status(200).json(listings);
