@@ -35,10 +35,82 @@ async function startServer() {
     const sellerApplicationsCollection =
       database.collection("sellerApplications");
     const usersCollection = database.collection("user");
+    const ordersCollection = database.collection("orders");
 
     // Home Route
     app.get("/", (req, res) => {
       res.send("Bechedaw Server is Running!");
+    });
+
+    // Get Seller Dashboard Statistics (Approved Seller Only)
+    app.get("/api/seller/dashboard", async (req, res) => {
+      try {
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        if (
+          session.user.role !== "seller" ||
+          session.user.sellerStatus !== "approved"
+        ) {
+          return res.status(403).json({
+            message: "Approved seller access required.",
+          });
+        }
+
+        const sellerId = session.user.id;
+
+        const sellerIds = [sellerId];
+
+        if (ObjectId.isValid(sellerId)) {
+          sellerIds.push(new ObjectId(sellerId));
+        }
+
+        const listingQuery = {
+          sellerId: { $in: sellerIds },
+        };
+
+        const orderQuery = {
+          sellerId: { $in: sellerIds },
+        };
+
+        const [
+          totalListings,
+          pendingListings,
+          approvedListings,
+          totalOrders,
+        ] = await Promise.all([
+          listingsCollection.countDocuments(listingQuery),
+          listingsCollection.countDocuments({
+            ...listingQuery,
+            status: "pending",
+          }),
+          listingsCollection.countDocuments({
+            ...listingQuery,
+            status: "approved",
+          }),
+          ordersCollection.countDocuments(orderQuery),
+        ]);
+
+        res.status(200).json({
+          totalListings,
+          pendingListings,
+          approvedListings,
+          totalOrders,
+        });
+      } catch (error) {
+        console.error("Seller Dashboard Error:", error);
+
+        res.status(500).json({
+          message: "Failed to load seller dashboard.",
+        });
+      }
     });
 
     // Get Seller Applications (Admin Only)
@@ -117,8 +189,8 @@ async function startServer() {
           }
 
           const user = await usersCollection.findOne({
-  _id: new ObjectId(application.userId),
-});
+            _id: new ObjectId(application.userId),
+          });
 
           if (!user) {
             return res.status(404).json({
@@ -127,7 +199,7 @@ async function startServer() {
           }
 
           await usersCollection.updateOne(
-  { _id: new ObjectId(application.userId) },
+            { _id: new ObjectId(application.userId) },
             {
               $set: {
                 role: "seller",
