@@ -34,11 +34,198 @@ async function startServer() {
     const reviewsCollection = database.collection("reviews");
     const sellerApplicationsCollection =
       database.collection("sellerApplications");
+    const usersCollection = database.collection("user");
 
     // Home Route
     app.get("/", (req, res) => {
       res.send("Bechedaw Server is Running!");
     });
+
+    // Get Seller Applications (Admin Only)
+    app.get("/api/admin/seller-applications", async (req, res) => {
+      try {
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        if (session.user.role !== "admin") {
+          return res.status(403).json({
+            message: "Admin access required.",
+          });
+        }
+
+        const applications = await sellerApplicationsCollection
+          .find({ status: "pending" })
+          .sort({ createdAt: -1 })
+          .toArray();
+
+        res.status(200).json(applications);
+      } catch (error) {
+        console.error("Get Seller Applications Error:", error);
+
+        res.status(500).json({
+          message: "Failed to fetch seller applications.",
+        });
+      }
+    });
+
+    // Approve Seller Application (Admin Only)
+    app.patch(
+      "/api/admin/seller-applications/:id/approve",
+      async (req, res) => {
+        try {
+          const session = await auth.api.getSession({
+            headers: fromNodeHeaders(req.headers),
+          });
+
+          if (!session) {
+            return res.status(401).json({
+              message: "Please login first.",
+            });
+          }
+
+          if (session.user.role !== "admin") {
+            return res.status(403).json({
+              message: "Admin access required.",
+            });
+          }
+
+          const { id } = req.params;
+
+          if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+              message: "Invalid application ID.",
+            });
+          }
+
+          const application =
+            await sellerApplicationsCollection.findOne({
+              _id: new ObjectId(id),
+              status: "pending",
+            });
+
+          if (!application) {
+            return res.status(404).json({
+              message: "Pending application not found.",
+            });
+          }
+
+          const user = await usersCollection.findOne({
+  _id: new ObjectId(application.userId),
+});
+
+          if (!user) {
+            return res.status(404).json({
+              message: "Applicant user not found.",
+            });
+          }
+
+          await usersCollection.updateOne(
+  { _id: new ObjectId(application.userId) },
+            {
+              $set: {
+                role: "seller",
+                sellerStatus: "approved",
+                businessName: application.businessName,
+                businessDescription: application.businessDescription,
+              },
+            }
+          );
+
+          await sellerApplicationsCollection.updateOne(
+            {
+              _id: new ObjectId(id),
+              status: "pending",
+            },
+            {
+              $set: {
+                status: "approved",
+                reviewedBy: session.user.id,
+                reviewedAt: new Date(),
+              },
+            }
+          );
+
+          res.status(200).json({
+            message: "Seller application approved successfully.",
+          });
+        } catch (error) {
+          console.error("Approve Seller Application Error:", error);
+
+          res.status(500).json({
+            message: "Failed to approve seller application.",
+          });
+        }
+      }
+    );
+
+    // Reject Seller Application (Admin Only)
+    app.patch(
+      "/api/admin/seller-applications/:id/reject",
+      async (req, res) => {
+        try {
+          const session = await auth.api.getSession({
+            headers: fromNodeHeaders(req.headers),
+          });
+
+          if (!session) {
+            return res.status(401).json({
+              message: "Please login first.",
+            });
+          }
+
+          if (session.user.role !== "admin") {
+            return res.status(403).json({
+              message: "Admin access required.",
+            });
+          }
+
+          const { id } = req.params;
+
+          if (!ObjectId.isValid(id)) {
+            return res.status(400).json({
+              message: "Invalid application ID.",
+            });
+          }
+
+          const result = await sellerApplicationsCollection.updateOne(
+            {
+              _id: new ObjectId(id),
+              status: "pending",
+            },
+            {
+              $set: {
+                status: "rejected",
+                reviewedBy: session.user.id,
+                reviewedAt: new Date(),
+              },
+            }
+          );
+
+          if (result.matchedCount === 0) {
+            return res.status(404).json({
+              message: "Pending application not found.",
+            });
+          }
+
+          res.status(200).json({
+            message: "Seller application rejected successfully.",
+          });
+        } catch (error) {
+          console.error("Reject Seller Application Error:", error);
+
+          res.status(500).json({
+            message: "Failed to reject seller application.",
+          });
+        }
+      }
+    );
 
     // Get Approved Listings with Search, Filters, Sorting and Pagination
     app.get("/api/listings", async (req, res) => {
@@ -83,7 +270,6 @@ async function startServer() {
           query.condition = condition;
         }
 
-        // Price Range Filter
         const priceFilter = {};
 
         if (
@@ -106,7 +292,6 @@ async function startServer() {
           query.price = priceFilter;
         }
 
-        // Sorting
         const sortOptions = {
           "price-asc": { price: 1 },
           "price-desc": { price: -1 },
@@ -115,7 +300,6 @@ async function startServer() {
 
         const sortQuery = sortOptions[sort] || {};
 
-        // Pagination
         const currentPage = Math.max(1, Number(page) || 1);
         const itemsPerPage = Math.max(1, Number(limit) || 6);
 
@@ -220,7 +404,6 @@ async function startServer() {
     // Submit Seller Application
     app.post("/api/seller-applications", async (req, res) => {
       try {
-        // Verify logged-in user
         const session = await auth.api.getSession({
           headers: fromNodeHeaders(req.headers),
         });
@@ -245,7 +428,6 @@ async function startServer() {
           nidOrDocument,
         } = req.body;
 
-        // Validate required fields
         if (
           typeof businessName !== "string" ||
           !businessName.trim() ||
@@ -259,7 +441,6 @@ async function startServer() {
           });
         }
 
-        // Validate document URL
         let documentUrl;
 
         try {
@@ -276,7 +457,6 @@ async function startServer() {
           });
         }
 
-        // Check existing application
         const existingApplication =
           await sellerApplicationsCollection.findOne({
             userId: user.id,
@@ -289,7 +469,6 @@ async function startServer() {
           });
         }
 
-        // Save application
         const application = {
           userId: user.id,
           businessName: businessName.trim(),
