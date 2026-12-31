@@ -112,6 +112,174 @@ async function startServer() {
       }
     });
 
+    // Get Seller's Own Listings (Approved Seller Only)
+    app.get("/api/seller/listings", async (req, res) => {
+      try {
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        if (
+          session.user.role !== "seller" ||
+          session.user.sellerStatus !== "approved"
+        ) {
+          return res.status(403).json({
+            message: "Approved seller access required.",
+          });
+        }
+
+        const sellerId = session.user.id;
+        const sellerIds = [sellerId];
+
+        if (ObjectId.isValid(sellerId)) {
+          sellerIds.push(new ObjectId(sellerId));
+        }
+
+        const listings = await listingsCollection
+          .find({
+            sellerId: { $in: sellerIds },
+          })
+          .sort({ createdAt: -1 })
+          .toArray();
+
+        res.status(200).json(listings);
+      } catch (error) {
+        console.error("Get Seller Listings Error:", error);
+
+        res.status(500).json({
+          message: "Failed to fetch seller listings.",
+        });
+      }
+    });
+
+    // Get Buyer's Orders
+app.get("/api/user/orders", async (req, res) => {
+  try {
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
+
+    if (!session) {
+      return res.status(401).json({
+        message: "Please login first.",
+      });
+    }
+
+    if (session.user.role !== "user") {
+      return res.status(403).json({
+        message: "Buyer access required.",
+      });
+    }
+
+    const buyerId = session.user.id;
+    const buyerIds = [buyerId];
+
+    if (ObjectId.isValid(buyerId)) {
+      buyerIds.push(new ObjectId(buyerId));
+    }
+
+    const orders = await ordersCollection
+      .find({ buyerId: { $in: buyerIds } })
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    const ordersWithListings = await Promise.all(
+      orders.map(async (order) => {
+        let listing = null;
+
+        if (order.listingId) {
+          const listingId = order.listingId.toString();
+
+          listing = await listingsCollection.findOne(
+            ObjectId.isValid(listingId)
+              ? { _id: new ObjectId(listingId) }
+              : { _id: listingId }
+          );
+        }
+
+        return {
+          ...order,
+          listingTitle: listing?.title || "Product",
+          listingImage: listing?.images?.[0] || "",
+        };
+      })
+    );
+
+    res.status(200).json(ordersWithListings);
+  } catch (error) {
+    console.error("Buyer Orders Error:", error);
+
+    res.status(500).json({
+      message: "Failed to load orders.",
+    });
+  }
+});
+
+    // Get Buyer Dashboard Statistics (Buyer Only)
+    app.get("/api/user/dashboard", async (req, res) => {
+      try {
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        if (session.user.role !== "user") {
+          return res.status(403).json({
+            message: "Buyer access required.",
+          });
+        }
+
+        const buyerId = session.user.id;
+        const buyerIds = [buyerId];
+
+        if (ObjectId.isValid(buyerId)) {
+          buyerIds.push(new ObjectId(buyerId));
+        }
+
+        const orderQuery = {
+          buyerId: { $in: buyerIds },
+        };
+
+        const [totalOrders, activeOrders, user] = await Promise.all([
+          ordersCollection.countDocuments(orderQuery),
+
+          ordersCollection.countDocuments({
+            ...orderQuery,
+            status: { $in: ["pending", "confirmed", "shipped"] },
+          }),
+
+          usersCollection.findOne(
+            ObjectId.isValid(buyerId)
+              ? { _id: new ObjectId(buyerId) }
+              : { _id: buyerId }
+          ),
+        ]);
+
+        res.status(200).json({
+          totalOrders,
+          activeOrders,
+          wishlistCount: user?.wishlist?.length || 0,
+        });
+      } catch (error) {
+        console.error("Buyer Dashboard Error:", error);
+
+        res.status(500).json({
+          message: "Failed to load buyer dashboard.",
+        });
+      }
+    });
+
     // Get Seller Applications (Admin Only)
     app.get("/api/admin/seller-applications", async (req, res) => {
       try {
@@ -297,6 +465,160 @@ async function startServer() {
         }
       }
     );
+
+    // Get Pending Listings (Admin Only)
+    app.get("/api/admin/listings", async (req, res) => {
+      try {
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        if (session.user.role !== "admin") {
+          return res.status(403).json({
+            message: "Admin access required.",
+          });
+        }
+
+        const pendingListings = await listingsCollection
+          .find({ status: "pending" })
+          .sort({ createdAt: -1 })
+          .toArray();
+
+        res.status(200).json(pendingListings);
+      } catch (error) {
+        console.error("Get Pending Listings Error:", error);
+
+        res.status(500).json({
+          message: "Failed to fetch pending listings.",
+        });
+      }
+    });
+
+    // Approve Listing (Admin Only)
+    app.patch("/api/admin/listings/:id/approve", async (req, res) => {
+      try {
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        if (session.user.role !== "admin") {
+          return res.status(403).json({
+            message: "Admin access required.",
+          });
+        }
+
+        const { id } = req.params;
+
+        if (!ObjectId.isValid(id)) {
+          return res.status(400).json({
+            message: "Invalid listing ID.",
+          });
+        }
+
+        const result = await listingsCollection.updateOne(
+          {
+            _id: new ObjectId(id),
+            status: "pending",
+          },
+          {
+            $set: {
+              status: "approved",
+              reviewedBy: session.user.id,
+              reviewedAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }
+        );
+
+        if (result.matchedCount === 0) {
+          return res.status(404).json({
+            message: "Pending listing not found.",
+          });
+        }
+
+        res.status(200).json({
+          message: "Listing approved successfully.",
+        });
+      } catch (error) {
+        console.error("Approve Listing Error:", error);
+
+        res.status(500).json({
+          message: "Failed to approve listing.",
+        });
+      }
+    });
+
+    // Reject Listing (Admin Only)
+    app.patch("/api/admin/listings/:id/reject", async (req, res) => {
+      try {
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        if (session.user.role !== "admin") {
+          return res.status(403).json({
+            message: "Admin access required.",
+          });
+        }
+
+        const { id } = req.params;
+
+        if (!ObjectId.isValid(id)) {
+          return res.status(400).json({
+            message: "Invalid listing ID.",
+          });
+        }
+
+        const result = await listingsCollection.updateOne(
+          {
+            _id: new ObjectId(id),
+            status: "pending",
+          },
+          {
+            $set: {
+              status: "rejected",
+              reviewedBy: session.user.id,
+              reviewedAt: new Date(),
+              updatedAt: new Date(),
+            },
+          }
+        );
+
+        if (result.matchedCount === 0) {
+          return res.status(404).json({
+            message: "Pending listing not found.",
+          });
+        }
+
+        res.status(200).json({
+          message: "Listing rejected successfully.",
+        });
+      } catch (error) {
+        console.error("Reject Listing Error:", error);
+
+        res.status(500).json({
+          message: "Failed to reject listing.",
+        });
+      }
+    });
 
     // Submit New Listing (Approved Seller Only)
     app.post("/api/listings", async (req, res) => {
@@ -689,4 +1011,3 @@ async function startServer() {
 }
 
 startServer();
-
