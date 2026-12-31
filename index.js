@@ -65,7 +65,6 @@ async function startServer() {
         }
 
         const sellerId = session.user.id;
-
         const sellerIds = [sellerId];
 
         if (ObjectId.isValid(sellerId)) {
@@ -299,6 +298,118 @@ async function startServer() {
       }
     );
 
+    // Submit New Listing (Approved Seller Only)
+    app.post("/api/listings", async (req, res) => {
+      try {
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        if (
+          session.user.role !== "seller" ||
+          session.user.sellerStatus !== "approved"
+        ) {
+          return res.status(403).json({
+            message: "Only approved sellers can submit listings.",
+          });
+        }
+
+        const {
+          title,
+          description,
+          price,
+          category,
+          condition,
+          location,
+          image,
+        } = req.body;
+
+        if (
+          typeof title !== "string" ||
+          !title.trim() ||
+          typeof description !== "string" ||
+          !description.trim() ||
+          !Number.isFinite(Number(price)) ||
+          Number(price) <= 0 ||
+          typeof category !== "string" ||
+          !category.trim() ||
+          typeof location !== "string" ||
+          !location.trim() ||
+          typeof image !== "string" ||
+          !image.trim()
+        ) {
+          return res.status(400).json({
+            message: "Please provide all required listing information.",
+          });
+        }
+
+        const allowedConditions = [
+          "new",
+          "like-new",
+          "used",
+          "refurbished",
+        ];
+
+        if (!allowedConditions.includes(condition)) {
+          return res.status(400).json({
+            message: "Invalid product condition.",
+          });
+        }
+
+        let imageUrl;
+
+        try {
+          imageUrl = new URL(image);
+        } catch {
+          return res.status(400).json({
+            message: "Please provide a valid image URL.",
+          });
+        }
+
+        if (!["http:", "https:"].includes(imageUrl.protocol)) {
+          return res.status(400).json({
+            message: "Invalid image URL.",
+          });
+        }
+
+        const newListing = {
+          title: title.trim(),
+          description: description.trim(),
+          price: Number(price),
+          category: category.trim(),
+          condition,
+          location: location.trim(),
+          images: [image.trim()],
+          sellerId: session.user.id,
+          status: "pending",
+          isFeatured: false,
+          views: 0,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+
+        const result = await listingsCollection.insertOne(newListing);
+
+        res.status(201).json({
+          message:
+            "Listing submitted successfully. Waiting for admin approval.",
+          listingId: result.insertedId,
+        });
+      } catch (error) {
+        console.error("Submit Listing Error:", error);
+
+        res.status(500).json({
+          message: "Failed to submit listing.",
+        });
+      }
+    });
+
     // Get Approved Listings with Search, Filters, Sorting and Pagination
     app.get("/api/listings", async (req, res) => {
       try {
@@ -370,7 +481,7 @@ async function startServer() {
           newest: { _id: -1 },
         };
 
-        const sortQuery = sortOptions[sort] || {};
+        const sortQuery = sortOptions[sort] || { _id: -1 };
 
         const currentPage = Math.max(1, Number(page) || 1);
         const itemsPerPage = Math.max(1, Number(limit) || 6);
@@ -537,7 +648,8 @@ async function startServer() {
 
         if (existingApplication) {
           return res.status(409).json({
-            message: "You already have a pending or approved application.",
+            message:
+              "You already have a pending or approved application.",
           });
         }
 
@@ -577,3 +689,4 @@ async function startServer() {
 }
 
 startServer();
+
