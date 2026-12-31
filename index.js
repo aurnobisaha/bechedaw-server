@@ -221,6 +221,93 @@ app.get("/api/user/orders", async (req, res) => {
   }
 });
 
+// Get User Profile
+app.get("/api/user/profile", async (req, res) => {
+  try {
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
+
+    if (!session) {
+      return res.status(401).json({ message: "Please login first." });
+    }
+
+    const userId = session.user.id;
+
+    const user = await usersCollection.findOne(
+      ObjectId.isValid(userId)
+        ? { _id: new ObjectId(userId) }
+        : { _id: userId },
+      {
+        projection: {
+          name: 1,
+          email: 1,
+          image: 1,
+          phone: 1,
+          address: 1,
+          role: 1,
+        },
+      }
+    );
+
+    if (!user) {
+      return res.status(404).json({ message: "User not found." });
+    }
+
+    res.status(200).json(user);
+  } catch (error) {
+    console.error("Get User Profile Error:", error);
+    res.status(500).json({ message: "Failed to load profile." });
+  }
+});
+
+// Update User Profile
+app.patch("/api/user/profile", async (req, res) => {
+  try {
+    const session = await auth.api.getSession({
+      headers: fromNodeHeaders(req.headers),
+    });
+
+    if (!session) {
+      return res.status(401).json({ message: "Please login first." });
+    }
+
+    const { name, image, phone, address } = req.body;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({ message: "Name is required." });
+    }
+
+    const userId = session.user.id;
+
+    const updateData = {
+      name: name.trim(),
+      image: image?.trim() || "",
+      phone: phone?.trim() || "",
+      address: address?.trim() || "",
+      updatedAt: new Date(),
+    };
+
+    const result = await usersCollection.updateOne(
+      ObjectId.isValid(userId)
+        ? { _id: new ObjectId(userId) }
+        : { _id: userId },
+      { $set: updateData }
+    );
+
+    if (!result.matchedCount) {
+      return res.status(404).json({ message: "User not found." });
+    }
+
+    res.status(200).json({
+      message: "Profile updated successfully.",
+    });
+  } catch (error) {
+    console.error("Update User Profile Error:", error);
+    res.status(500).json({ message: "Failed to update profile." });
+  }
+});
+
     // Get Buyer Dashboard Statistics (Buyer Only)
     app.get("/api/user/dashboard", async (req, res) => {
       try {
