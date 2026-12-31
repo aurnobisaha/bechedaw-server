@@ -1,8 +1,12 @@
 
-const express = require("express");
-const cors = require("cors");
-const { MongoClient, ObjectId } = require("mongodb");
-require("dotenv").config();
+import express from "express";
+import cors from "cors";
+import { MongoClient, ObjectId } from "mongodb";
+import dotenv from "dotenv";
+import { toNodeHandler, fromNodeHeaders } from "better-auth/node";
+import { auth } from "./auth.js";
+
+dotenv.config();
 
 const app = express();
 
@@ -13,6 +17,7 @@ app.use(
   })
 );
 
+app.all("/api/auth/*splat", toNodeHandler(auth));
 app.use(express.json());
 
 const client = new MongoClient(process.env.MONGODB_URI);
@@ -27,6 +32,8 @@ async function startServer() {
 
     const listingsCollection = database.collection("listings");
     const reviewsCollection = database.collection("reviews");
+    const sellerApplicationsCollection =
+      database.collection("sellerApplications");
 
     // Home Route
     app.get("/", (req, res) => {
@@ -206,6 +213,104 @@ async function startServer() {
 
         res.status(500).json({
           message: "Failed to fetch testimonials",
+        });
+      }
+    });
+
+    // Submit Seller Application
+    app.post("/api/seller-applications", async (req, res) => {
+      try {
+        // Verify logged-in user
+        const session = await auth.api.getSession({
+          headers: fromNodeHeaders(req.headers),
+        });
+
+        if (!session) {
+          return res.status(401).json({
+            message: "Please login first.",
+          });
+        }
+
+        const user = session.user;
+
+        if (user.role !== "user") {
+          return res.status(403).json({
+            message: "Only buyer accounts can apply to become sellers.",
+          });
+        }
+
+        const {
+          businessName,
+          businessDescription,
+          nidOrDocument,
+        } = req.body;
+
+        // Validate required fields
+        if (
+          typeof businessName !== "string" ||
+          !businessName.trim() ||
+          typeof businessDescription !== "string" ||
+          !businessDescription.trim() ||
+          typeof nidOrDocument !== "string" ||
+          !nidOrDocument.trim()
+        ) {
+          return res.status(400).json({
+            message: "Please provide all required information.",
+          });
+        }
+
+        // Validate document URL
+        let documentUrl;
+
+        try {
+          documentUrl = new URL(nidOrDocument);
+        } catch {
+          return res.status(400).json({
+            message: "Please provide a valid document URL.",
+          });
+        }
+
+        if (!["http:", "https:"].includes(documentUrl.protocol)) {
+          return res.status(400).json({
+            message: "Invalid document URL.",
+          });
+        }
+
+        // Check existing application
+        const existingApplication =
+          await sellerApplicationsCollection.findOne({
+            userId: user.id,
+            status: { $in: ["pending", "approved"] },
+          });
+
+        if (existingApplication) {
+          return res.status(409).json({
+            message: "You already have a pending or approved application.",
+          });
+        }
+
+        // Save application
+        const application = {
+          userId: user.id,
+          businessName: businessName.trim(),
+          businessDescription: businessDescription.trim(),
+          nidOrDocument: nidOrDocument.trim(),
+          status: "pending",
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: new Date(),
+        };
+
+        await sellerApplicationsCollection.insertOne(application);
+
+        res.status(201).json({
+          message: "Seller application submitted successfully.",
+        });
+      } catch (error) {
+        console.error("Failed to submit seller application:", error);
+
+        res.status(500).json({
+          message: "Failed to submit seller application.",
         });
       }
     });
